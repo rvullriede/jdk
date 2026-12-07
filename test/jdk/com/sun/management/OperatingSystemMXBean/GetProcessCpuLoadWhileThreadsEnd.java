@@ -24,8 +24,8 @@
 /*
  * @test
  * @requires os.family == "mac"
- * @summary getProcessCpuLoad() matches the CPU time used and is never
- *          negative while threads start and end
+ * @summary getProcessCpuLoad() matches the CPU time used and stays
+ *          in [0, 1] while threads start and end
  * @run main/othervm GetProcessCpuLoadWhileThreadsEnd
  */
 
@@ -115,8 +115,8 @@ public class GetProcessCpuLoadWhileThreadsEnd {
         while (System.nanoTime() < end) {
             double load = mbean.getProcessCpuLoad();
             samples++;
-            // -1.0 means "not available", any other negative value is a bug.
-            if (load < 0.0 && load != -1.0) {
+            // The magnitude check set the baseline, so -1.0 is a bug here too.
+            if (load < 0.0 || load > 1.0) {
                 throw new RuntimeException("getProcessCpuLoad() returned "
                     + load + " while threads were ending");
             }
