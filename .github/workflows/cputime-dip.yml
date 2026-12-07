@@ -1,0 +1,22 @@
+name: cputime-dip
+
+on:
+  push:
+    branches: [macos-cputime-dip]
+  workflow_dispatch:
+
+jobs:
+  dip:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-14, macos-15, macos-26]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: cc -O2 -o dip cputime-dip.c
+      - run: |
+          for i in 1 2 3; do
+            echo "== run $i on ${{ matrix.os }}"
+            ./dip
+          done
