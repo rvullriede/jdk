@@ -95,7 +95,7 @@ Java_com_sun_management_internal_OperatingSystemImpl_getProcessCpuLoad0
     struct task_basic_info_64 task_info_data;
     struct task_thread_times_info thread_info_data;
     struct timeval user_timeval, system_timeval, task_timeval;
-    struct timeval now;
+    struct timespec now;
     mach_port_t task = mach_task_self();
     kern_return_t kr;
 
@@ -134,11 +134,12 @@ Java_com_sun_management_internal_OperatingSystemImpl_getProcessCpuLoad0
     timeradd(&user_timeval, &task_timeval, &task_timeval);
     timeradd(&system_timeval, &task_timeval, &task_timeval);
 
-    if (gettimeofday(&now, NULL) < 0) {
+    // The wall clock can step backwards, so measure elapsed time monotonically.
+    if (clock_gettime(CLOCK_MONOTONIC, &now) < 0) {
        return -1;
     }
     jint ncpus      = JVM_ActiveProcessorCount();
-    jlong time      = TIME_VALUE_TO_MICROSECONDS(now) * ncpus;
+    jlong time      = ((jlong) now.tv_sec * 1000000 + now.tv_nsec / 1000) * ncpus;
     jlong task_time = TIME_VALUE_TO_MICROSECONDS(task_timeval);
 
     if ((last_task_time == 0) || (last_time == 0)) {
