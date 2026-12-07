@@ -182,7 +182,7 @@ static jdouble process_cpu_load(void) {
     jlong task_time_delta = task_time - last_task_time;
     jlong time_delta      = time - last_time;
     if (time_delta == 0) {
-        return -1;
+        return 0;
     }
 
     jdouble cpu = (jdouble) task_time_delta / time_delta;
