@@ -35,6 +35,7 @@
 #include <mach/task_info.h>
 
 #include "jvm.h"
+#include "TaskCpuTime.h"
 
 JNIEXPORT jdouble JNICALL
 Java_com_sun_management_internal_OperatingSystemImpl_getCpuLoad0
@@ -132,9 +133,8 @@ static void init_tick_rate(void) {
     tick_rate_denom = timebase.denom;
 }
 
-// Returns NULL on success, otherwise a description of what failed.
 // One task_info call reads terminated and live thread time together.
-static const char *task_cpu_nanos(uint64_t *nanos) {
+const char *task_cpu_nanos_management_ext(uint64_t *nanos) {
     task_absolutetime_info_data_t info;
     mach_msg_type_number_t count = TASK_ABSOLUTETIME_INFO_COUNT;
 
@@ -158,7 +158,7 @@ static jdouble process_cpu_load(void) {
     static jlong last_task_time = 0;
     static jlong last_time      = 0;
 
-    if (task_cpu_nanos(&task_nanos) != NULL) {
+    if (task_cpu_nanos_management_ext(&task_nanos) != NULL) {
         return -1;
     }
 
