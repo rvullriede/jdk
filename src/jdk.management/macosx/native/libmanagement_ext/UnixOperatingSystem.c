@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2011, 2025, Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2011, 2026, Oracle and/or its affiliates. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -25,8 +25,12 @@
 
 #include "com_sun_management_internal_OperatingSystemImpl.h"
 
-#include <sys/time.h>
+#include <pthread.h>
+#include <stdint.h>
+#include <sys/sysctl.h>
+#include <time.h>
 #include <mach/mach.h>
+#include <mach/mach_time.h>
 #include <mach/task_info.h>
 
 #include "jvm.h"
@@ -76,70 +80,96 @@ Java_com_sun_management_internal_OperatingSystemImpl_getCpuLoad0
 }
 
 
-#define TIME_VALUE_TO_TIMEVAL(a, r) do {  \
-     (r)->tv_sec = (a)->seconds;          \
-     (r)->tv_usec = (a)->microseconds;    \
-} while (0)
+#define NANOS_PER_SECOND 1000000000ULL
 
+static pthread_once_t tick_rate_once = PTHREAD_ONCE_INIT;
+static uint64_t tick_rate_numer;
+static uint64_t tick_rate_denom;
+static const char *tick_rate_error;
 
-#define TIME_VALUE_TO_MICROSECONDS(TV) \
-     ((TV).tv_sec * 1000 * 1000 + (TV).tv_usec)
+#if defined(__x86_64__)
+static int is_translated(void) {
+    int translated = 0;
+    size_t size = sizeof(translated);
 
+    // A failed lookup means not translated, as in vm_version_bsd_x86.cpp.
+    if (sysctlbyname("sysctl.proc_translated", &translated, &size, NULL, 0) != 0) {
+        return 0;
+    }
+    return translated == 1;
+}
+#endif
+
+static void init_tick_rate(void) {
+#if defined(__x86_64__)
+    // Rosetta 2 reports a 1/1 timebase, but task_info still counts native ticks.
+    if (is_translated()) {
+        uint64_t frequency = 0;
+        size_t size = sizeof(frequency);
+        if (sysctlbyname("hw.tbfrequency", &frequency, &size, NULL, 0) != 0 || frequency == 0) {
+            tick_rate_error = "failed to read hw.tbfrequency";
+            return;
+        }
+        uint64_t a = NANOS_PER_SECOND;
+        uint64_t b = frequency;
+        while (b != 0) {
+            uint64_t rest = a % b;
+            a = b;
+            b = rest;
+        }
+        tick_rate_numer = NANOS_PER_SECOND / a;
+        tick_rate_denom = frequency / a;
+        return;
+    }
+#endif
+    mach_timebase_info_data_t timebase;
+    if (mach_timebase_info(&timebase) != KERN_SUCCESS) {
+        tick_rate_error = "mach_timebase_info failed";
+        return;
+    }
+    tick_rate_numer = timebase.numer;
+    tick_rate_denom = timebase.denom;
+}
+
+// Returns NULL on success, otherwise a description of what failed.
+// One task_info call reads terminated and live thread time together.
+static const char *task_cpu_nanos(uint64_t *nanos) {
+    task_absolutetime_info_data_t info;
+    mach_msg_type_number_t count = TASK_ABSOLUTETIME_INFO_COUNT;
+
+    pthread_once(&tick_rate_once, init_tick_rate);
+    if (tick_rate_error != NULL) {
+        return tick_rate_error;
+    }
+    if (task_info(mach_task_self(), TASK_ABSOLUTETIME_INFO,
+                  (task_info_t)&info, &count) != KERN_SUCCESS) {
+        return "task_info(TASK_ABSOLUTETIME_INFO) failed";
+    }
+    *nanos = (info.total_user + info.total_system) * tick_rate_numer / tick_rate_denom;
+    return NULL;
+}
 
 JNIEXPORT jdouble JNICALL
 Java_com_sun_management_internal_OperatingSystemImpl_getProcessCpuLoad0
 (JNIEnv *env, jobject dummy)
 {
-    // This code is influenced by the darwin top source
-
-    struct task_basic_info_64 task_info_data;
-    struct task_thread_times_info thread_info_data;
-    struct timeval user_timeval, system_timeval, task_timeval;
-    struct timeval now;
-    mach_port_t task = mach_task_self();
-    kern_return_t kr;
+    uint64_t task_nanos;
 
     static jlong last_task_time = 0;
     static jlong last_time      = 0;
 
-    mach_msg_type_number_t thread_info_count = TASK_THREAD_TIMES_INFO_COUNT;
-    kr = task_info(task,
-            TASK_THREAD_TIMES_INFO,
-            (task_info_t)&thread_info_data,
-            &thread_info_count);
-    if (kr != KERN_SUCCESS) {
-        // Most likely cause: |task| is a zombie.
+    if (task_cpu_nanos(&task_nanos) != NULL) {
         return -1;
     }
 
-    mach_msg_type_number_t count = TASK_BASIC_INFO_64_COUNT;
-    kr = task_info(task,
-            TASK_BASIC_INFO_64,
-            (task_info_t)&task_info_data,
-            &count);
-    if (kr != KERN_SUCCESS) {
-        // Most likely cause: |task| is a zombie.
+    // Raw, so it keeps counting in sleep and does not follow wall clock steps.
+    uint64_t now = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
+    if (now == 0) {
         return -1;
-    }
-
-    /* Set total_time. */
-    // thread info contains live time...
-    TIME_VALUE_TO_TIMEVAL(&thread_info_data.user_time, &user_timeval);
-    TIME_VALUE_TO_TIMEVAL(&thread_info_data.system_time, &system_timeval);
-    timeradd(&user_timeval, &system_timeval, &task_timeval);
-
-    // ... task info contains terminated time.
-    TIME_VALUE_TO_TIMEVAL(&task_info_data.user_time, &user_timeval);
-    TIME_VALUE_TO_TIMEVAL(&task_info_data.system_time, &system_timeval);
-    timeradd(&user_timeval, &task_timeval, &task_timeval);
-    timeradd(&system_timeval, &task_timeval, &task_timeval);
-
-    if (gettimeofday(&now, NULL) < 0) {
-       return -1;
     }
     jint ncpus      = JVM_ActiveProcessorCount();
-    jlong time      = TIME_VALUE_TO_MICROSECONDS(now) * ncpus;
-    jlong task_time = TIME_VALUE_TO_MICROSECONDS(task_timeval);
+    jlong time      = (jlong) now * ncpus;
+    jlong task_time = (jlong) task_nanos;
 
     if ((last_task_time == 0) || (last_time == 0)) {
         // First call, just set the last values.
