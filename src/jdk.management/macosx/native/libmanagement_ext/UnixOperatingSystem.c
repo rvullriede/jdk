@@ -27,6 +27,7 @@
 
 #include <pthread.h>
 #include <stdint.h>
+#include <sys/param.h>
 #include <sys/sysctl.h>
 #include <time.h>
 #include <mach/mach.h>
@@ -190,7 +191,9 @@ Java_com_sun_management_internal_OperatingSystemImpl_getProcessCpuLoad0
     last_task_time = task_time;
     last_time      = time;
 
-    return cpu;
+    // Short sample windows read above 1; the lower bound is defensive.
+    cpu = MAX(cpu, 0.0);
+    return MIN(cpu, 1.0);
  }
 
 JNIEXPORT jdouble JNICALL
