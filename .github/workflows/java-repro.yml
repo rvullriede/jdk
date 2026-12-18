@@ -1,0 +1,39 @@
+name: java-repro
+
+on:
+  push:
+    branches: [ci/java-repro]
+  workflow_dispatch:
+
+jobs:
+  repro:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel, macos-26]
+        java: [25, 21]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .ci-java-repro
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java }}
+      - name: Versions
+        run: |
+          java -version
+          sw_vers
+          uname -a
+          sysctl -n hw.ncpu
+      - name: Load above 1.0, spinner reproducer, 10 runs
+        working-directory: .ci-java-repro
+        run: for i in 1 2 3 4 5 6 7 8 9 10; do java LoadAboveOne.java; done
+      - name: Load, thread churn, 5 runs
+        working-directory: .ci-java-repro
+        run: for i in 1 2 3 4 5; do java LoadChurn.java; done
+      - name: getProcessCpuTime decreases, 300 s
+        working-directory: .ci-java-repro
+        run: java CpuTimeDecreases.java 300
