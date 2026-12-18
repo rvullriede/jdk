@@ -148,7 +148,8 @@ final class DelayScheduler extends Thread {
     }
 
     DelayScheduler(ForkJoinPool p, String name) {
-        super(name);
+        // Don't inherit the creator's context class loader or thread locals.
+        super(null, null, name, 0L, false);
         setDaemon(true);
         pool = p;
     }
