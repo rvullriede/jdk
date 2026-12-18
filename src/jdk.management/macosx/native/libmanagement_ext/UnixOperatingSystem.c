@@ -26,6 +26,7 @@
 #include "com_sun_management_internal_OperatingSystemImpl.h"
 
 #include <sys/time.h>
+#include <time.h>
 #include <mach/mach.h>
 #include <mach/task_info.h>
 
@@ -95,12 +96,11 @@ Java_com_sun_management_internal_OperatingSystemImpl_getProcessCpuLoad0
     struct task_basic_info_64 task_info_data;
     struct task_thread_times_info thread_info_data;
     struct timeval user_timeval, system_timeval, task_timeval;
-    struct timeval now;
     mach_port_t task = mach_task_self();
     kern_return_t kr;
 
     static jlong last_task_time = 0;
-    static jlong last_time      = 0;
+    static jlong last_now       = 0;
 
     mach_msg_type_number_t thread_info_count = TASK_THREAD_TIMES_INFO_COUNT;
     kr = task_info(task,
@@ -134,23 +134,24 @@ Java_com_sun_management_internal_OperatingSystemImpl_getProcessCpuLoad0
     timeradd(&user_timeval, &task_timeval, &task_timeval);
     timeradd(&system_timeval, &task_timeval, &task_timeval);
 
-    if (gettimeofday(&now, NULL) < 0) {
-       return -1;
+    // Raw, so it keeps counting in sleep and does not follow wall clock steps.
+    uint64_t now = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
+    if (now == 0) {
+        return -1;
     }
     jint ncpus      = JVM_ActiveProcessorCount();
-    jlong time      = TIME_VALUE_TO_MICROSECONDS(now) * ncpus;
-    jlong task_time = TIME_VALUE_TO_MICROSECONDS(task_timeval);
+    jlong task_time = TIME_VALUE_TO_MICROSECONDS(task_timeval) * 1000;
 
-    if ((last_task_time == 0) || (last_time == 0)) {
+    if ((last_task_time == 0) || (last_now == 0)) {
         // First call, just set the last values.
         last_task_time = task_time;
-        last_time      = time;
+        last_now       = (jlong) now;
         // return 0 since we have no data, not -1 which indicates error
         return 0;
     }
 
     jlong task_time_delta = task_time - last_task_time;
-    jlong time_delta      = time - last_time;
+    jlong time_delta      = ((jlong) now - last_now) * ncpus;
     if (time_delta == 0) {
         return -1;
     }
@@ -158,7 +159,7 @@ Java_com_sun_management_internal_OperatingSystemImpl_getProcessCpuLoad0
     jdouble cpu = (jdouble) task_time_delta / time_delta;
 
     last_task_time = task_time;
-    last_time      = time;
+    last_now       = (jlong) now;
 
     return cpu;
  }
