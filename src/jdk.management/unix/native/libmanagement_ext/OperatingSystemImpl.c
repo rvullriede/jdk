@@ -40,6 +40,7 @@
 #include <mach/mach.h>
 #include <sys/proc_info.h>
 #include <libproc.h>
+#include "TaskCpuTime.h"
 #endif
 #elif !defined(_AIX)
 #include <sys/swap.h>
@@ -159,15 +160,14 @@ Java_com_sun_management_internal_OperatingSystemImpl_getProcessCpuTime0
   (JNIEnv *env, jobject mbean)
 {
 #ifdef __APPLE__
-    struct rusage usage;
-    if (getrusage(RUSAGE_SELF, &usage) != 0) {
-        throw_internal_error(env, "getrusage failed");
+    uint64_t nanos;
+    const char *error = task_cpu_nanos_management_ext(&nanos);
+    if (error != NULL) {
+        // Mach calls do not set errno, so skip throw_internal_error, which prints it.
+        JNU_ThrowInternalError(env, error);
         return -1;
     }
-    jlong microsecs =
-        usage.ru_utime.tv_sec * 1000 * 1000 + usage.ru_utime.tv_usec +
-        usage.ru_stime.tv_sec * 1000 * 1000 + usage.ru_stime.tv_usec;
-    return microsecs * 1000;
+    return (jlong) nanos;
 #else
     jlong clk_tck, ns_per_clock_tick;
     jlong cpu_time_ns;
