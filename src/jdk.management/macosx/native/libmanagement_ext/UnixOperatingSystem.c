@@ -150,10 +150,9 @@ static const char *task_cpu_nanos(uint64_t *nanos) {
     return NULL;
 }
 
-JNIEXPORT jdouble JNICALL
-Java_com_sun_management_internal_OperatingSystemImpl_getProcessCpuLoad0
-(JNIEnv *env, jobject dummy)
-{
+static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+
+static jdouble process_cpu_load(jint ncpus) {
     uint64_t task_nanos;
 
     static jlong last_task_time = 0;
@@ -168,7 +167,6 @@ Java_com_sun_management_internal_OperatingSystemImpl_getProcessCpuLoad0
     if (now == 0) {
         return -1;
     }
-    jint ncpus      = JVM_ActiveProcessorCount();
     jlong task_time = (jlong) task_nanos;
 
     if ((last_task_time == 0) || (last_now == 0)) {
@@ -193,7 +191,20 @@ Java_com_sun_management_internal_OperatingSystemImpl_getProcessCpuLoad0
     // Short sample windows read above 1; the lower bound is defensive.
     cpu = MAX(cpu, 0.0);
     return MIN(cpu, 1.0);
- }
+}
+
+JNIEXPORT jdouble JNICALL
+Java_com_sun_management_internal_OperatingSystemImpl_getProcessCpuLoad0
+(JNIEnv *env, jobject dummy)
+{
+    // A VM call, so made outside the lock as on Linux.
+    jint ncpus = JVM_ActiveProcessorCount();
+
+    pthread_mutex_lock(&lock);
+    jdouble cpu = process_cpu_load(ncpus);
+    pthread_mutex_unlock(&lock);
+    return cpu;
+}
 
 JNIEXPORT jdouble JNICALL
 Java_com_sun_management_internal_OperatingSystemImpl_getSingleCpuLoad0
