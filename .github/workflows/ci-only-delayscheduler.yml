@@ -1,4 +1,4 @@
-name: 'CI-only: DelayScheduler test on Linux'
+name: 'CI-only: jdk_concurrent on Linux'
 
 on:
   push:
@@ -68,7 +68,7 @@ jobs:
       - name: 'Run jtreg tests'
         run: >
           make LOG=info test
-          TEST="jtreg:test/jdk/java/util/concurrent/DelayScheduler"
+          TEST="jtreg:test/jdk:jdk_concurrent"
           JTREG="VERBOSE=fail,error,time"
 
       - name: 'Upload jtreg results'
